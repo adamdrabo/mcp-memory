@@ -61,9 +61,31 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _normalize_project(project: str) -> str:
+    return project.strip().lower()
+
+
 def init_db() -> None:
     with get_connection() as conn:
         conn.executescript(SCHEMA_SQL)
+        # Bases créées avant la normalisation : "Wakto" devient "wakto".
+        for (name,) in conn.execute("SELECT DISTINCT project FROM memories").fetchall():
+            if name != _normalize_project(name):
+                conn.execute(
+                    "UPDATE memories SET project = ? WHERE project = ?",
+                    (_normalize_project(name), name),
+                )
+
+
+def _to_fts_term(token: str) -> str:
+    """Tolère les pluriels et les suffixes ; les mots courts restent exacts."""
+    if len(token) < 4:
+        return f'"{token}"'
+    if token.lower().endswith("ux") or (
+        token.lower().endswith("s") and not token.lower().endswith("ss")
+    ):
+        token = token[:-1]
+    return f'"{token}"*'
 
 
 def sanitize_fts_query(query: str) -> str:
@@ -71,7 +93,7 @@ def sanitize_fts_query(query: str) -> str:
     tokens = [token.strip() for token in cleaned.split() if token.strip()]
     if not tokens:
         return ""
-    return " OR ".join(f'"{token}"' for token in tokens)
+    return " OR ".join(_to_fts_term(token) for token in tokens)
 
 
 def _normalize_tags(tags: str | list[str]) -> str:
@@ -88,6 +110,13 @@ def save_fact(
     summary: str,
     replaces_id: int | None = None,
 ) -> str:
+    """Enregistre un fait durable (décision, préférence, contrainte), un seul par appel.
+
+    summary : une phrase, 200 caractères max.
+    tags : au moins 3 synonymes ou mots-clés, séparés par des espaces.
+    replaces_id : id du fait à remplacer. Chercher d'abord avec search_memory
+    pour mettre à jour un fait existant au lieu de créer un doublon.
+    """
     clean_summary = summary.strip()
     if not clean_summary:
         return "Erreur : summary ne peut pas être vide."
@@ -98,7 +127,7 @@ def save_fact(
     if len(clean_tags.split()) < 3:
         return "Erreur : fournissez au moins 3 tags (synonymes) séparés par des espaces ou virgules."
 
-    clean_project = project.strip()
+    clean_project = _normalize_project(project)
     clean_category = category.strip()
 
     with get_connection() as conn:
@@ -135,6 +164,11 @@ def save_fact(
 
 @mcp.tool()
 def search_memory(query: str, project: str | None = None) -> str:
+    """Cherche des faits enregistrés (10 max). À utiliser avant de redemander un contexte.
+
+    query : quelques mots-clés, pas une phrase.
+    project : limite la recherche à un projet.
+    """
     fts_query = sanitize_fts_query(query)
     rows: list[sqlite3.Row] = []
 
@@ -149,7 +183,7 @@ def search_memory(query: str, project: str | None = None) -> str:
             params: list[object] = [fts_query]
             if project:
                 sql += " AND m.project = ?"
-                params.append(project.strip())
+                params.append(_normalize_project(project))
             sql += " ORDER BY bm25(memories_fts) LIMIT 10"
             try:
                 rows = conn.execute(sql, params).fetchall()
@@ -166,7 +200,7 @@ def search_memory(query: str, project: str | None = None) -> str:
             like_params: list[object] = [pattern, pattern, pattern]
             if project:
                 sql += " AND project = ?"
-                like_params.append(project.strip())
+                like_params.append(_normalize_project(project))
             sql += " ORDER BY id DESC LIMIT 10"
             rows = conn.execute(sql, like_params).fetchall()
 
@@ -177,6 +211,7 @@ def search_memory(query: str, project: str | None = None) -> str:
 
 @mcp.tool()
 def get_project_index(project: str) -> str:
+    """Liste tous les faits d'un projet (100 max). Coûteux : préférer search_memory."""
     with get_connection() as conn:
         rows = conn.execute(
             """
@@ -186,7 +221,7 @@ def get_project_index(project: str) -> str:
             ORDER BY category, id DESC
             LIMIT 100
             """,
-            (project.strip(),),
+            (_normalize_project(project),),
         ).fetchall()
     if not rows:
         return f"Index vide pour '{project}'."
@@ -195,6 +230,7 @@ def get_project_index(project: str) -> str:
 
 @mcp.tool()
 def delete_fact(fact_id: int) -> str:
+    """Supprime définitivement un fait par son id, s'il est faux ou obsolète."""
     with get_connection() as conn:
         cur = conn.execute("DELETE FROM memories WHERE id = ?", (fact_id,))
         if cur.rowcount == 0:
