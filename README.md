@@ -59,6 +59,19 @@ Depuis le dossier du projet :
 claude mcp add --scope user mcp-memory -- "$PWD/.venv/bin/python" "$PWD/server.py"
 ```
 
+## Mesurer les tokens
+```bash
+.venv/bin/python stats.py
+```
+
+Compare les tokens réellement utilisés par question dans les sessions Claude Code locales, selon qu'elles ont lu la mémoire ou non. `--dossier wakto` limite la comparaison à un projet, ce qui la rend plus juste.
+
+- Le script lit les journaux de `~/.claude/projects` sur votre machine. Il n'envoie rien et n'affiche que des nombres.
+- Il ne voit ni les chats classiques, ni les sessions cloud.
+- L'écart est une estimation : le nombre de tokens qu'une même tâche aurait coûté sans la mémoire ne peut pas être connu.
+- Les tokens relus depuis le cache coûtent bien moins cher que les nouveaux.
+- Claude Code supprime ses journaux après 30 jours par défaut.
+
 ## Tests
 ```bash
 .venv/bin/pip install pytest
