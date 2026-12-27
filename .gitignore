@@ -1,0 +1,15 @@
+# created by virtualenv automatically
+# Python / PyCharm
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+
+# macOS
+.DS_Store
+
+# SQLite (base locale et journaux WAL)
+*.db
+*.db-wal
+*.db-shm
+
